@@ -1,0 +1,2086 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =====================================================
+    // 1. KIỂM TRA ĐĂNG NHẬP
+    // =====================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && ownerId == request.auth.uid;
+    }
+
+    function isCurrentUserOwner() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner';
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isDeletingOwnAccount(ownerId) {
+      return isOwner(ownerId);
+    }
+
+    // =====================================================
+    // 2. KIỂM TRA PROPERTY
+    // =====================================================
+
+    function ownsProperty(propertyId) {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/properties/$(propertyId)
+        )
+        && get(
+          /databases/$(database)/documents/properties/$(propertyId)
+        ).data.ownerId == request.auth.uid;
+    }
+
+    // =====================================================
+    // 3. KIỂM TRA ROOM
+    // =====================================================
+
+    function ownsRoom(roomId) {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/rooms/$(roomId)
+        )
+        && get(
+          /databases/$(database)/documents/rooms/$(roomId)
+        ).data.ownerId == request.auth.uid;
+    }
+
+    function isValidRoom(roomId, propertyId) {
+      return ownsRoom(roomId)
+        && get(
+          /databases/$(database)/documents/rooms/$(roomId)
+        ).data.propertyId == propertyId;
+    }
+
+    // =====================================================
+    // 4. KIỂM TRA TENANT
+    // =====================================================
+
+    function isValidTenant(tenantId, propertyId, roomId) {
+      return exists(
+          /databases/$(database)/documents/tenants/$(tenantId)
+        )
+        && get(
+          /databases/$(database)/documents/tenants/$(tenantId)
+        ).data.ownerId == request.auth.uid
+        && get(
+          /databases/$(database)/documents/tenants/$(tenantId)
+        ).data.propertyId == propertyId
+        && get(
+          /databases/$(database)/documents/tenants/$(tenantId)
+        ).data.status == 'active'
+        && (
+          get(
+            /databases/$(database)/documents/tenants/$(tenantId)
+          ).data.roomId == null
+          || get(
+            /databases/$(database)/documents/tenants/$(tenantId)
+          ).data.roomId == ''
+          || get(
+            /databases/$(database)/documents/tenants/$(tenantId)
+          ).data.roomId == roomId
+        );
+    }
+
+    function hasValidTenants(data) {
+      return data.tenantIds is list
+        && data.tenantIds.size() >= 1
+        && data.tenantIds.size() <= 5
+        && data.tenantNames is list
+        && data.tenantNames.size() == data.tenantIds.size()
+        && (
+          data.tenantIds.size() < 2
+          || data.tenantIds[0] != data.tenantIds[1]
+        )
+        && (
+          data.tenantIds.size() < 3
+          || (
+            data.tenantIds[0] != data.tenantIds[2]
+            && data.tenantIds[1] != data.tenantIds[2]
+          )
+        )
+        && (
+          data.tenantIds.size() < 4
+          || (
+            data.tenantIds[0] != data.tenantIds[3]
+            && data.tenantIds[1] != data.tenantIds[3]
+            && data.tenantIds[2] != data.tenantIds[3]
+          )
+        )
+        && (
+          data.tenantIds.size() < 5
+          || (
+            data.tenantIds[0] != data.tenantIds[4]
+            && data.tenantIds[1] != data.tenantIds[4]
+            && data.tenantIds[2] != data.tenantIds[4]
+            && data.tenantIds[3] != data.tenantIds[4]
+          )
+        )
+
+        && isValidTenant(data.tenantIds[0], data.propertyId, data.roomId)
+
+        && (
+          data.tenantIds.size() < 2
+          || isValidTenant(data.tenantIds[1], data.propertyId, data.roomId)
+        )
+
+        && (
+          data.tenantIds.size() < 3
+          || isValidTenant(data.tenantIds[2], data.propertyId, data.roomId)
+        )
+
+        && (
+          data.tenantIds.size() < 4
+          || isValidTenant(data.tenantIds[3], data.propertyId, data.roomId)
+        )
+
+        && (
+          data.tenantIds.size() < 5
+          || isValidTenant(data.tenantIds[4], data.propertyId, data.roomId)
+        );
+    }
+
+    function isLinkedTenantRecord(tenantId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && get(/databases/$(database)/documents/tenants/$(tenantId)).data.userId == request.auth.uid;
+    }
+
+    function isValidTenantUser(userId) {
+      return userId is string
+        && userId.size() > 0
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.role == 'tenant'
+        && get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+    }
+
+    // UID phải thực sự thuộc một trong các hồ sơ Tenant của hợp đồng.
+    function uidBelongsToTenantList(data, userId) {
+      return (data.tenantIds.size() >= 1 && get(/databases/$(database)/documents/tenants/$(data.tenantIds[0])).data.userId == userId)
+        || (data.tenantIds.size() >= 2 && get(/databases/$(database)/documents/tenants/$(data.tenantIds[1])).data.userId == userId)
+        || (data.tenantIds.size() >= 3 && get(/databases/$(database)/documents/tenants/$(data.tenantIds[2])).data.userId == userId)
+        || (data.tenantIds.size() >= 4 && get(/databases/$(database)/documents/tenants/$(data.tenantIds[3])).data.userId == userId)
+        || (data.tenantIds.size() >= 5 && get(/databases/$(database)/documents/tenants/$(data.tenantIds[4])).data.userId == userId);
+    }
+
+    function tenantHasAccountIncluded(data, tenantId) {
+      let tenantPath = /databases/$(database)/documents/tenants/$(tenantId);
+      return exists(tenantPath)
+        && ( !('userId' in get(tenantPath).data)
+          || get(tenantPath).data.userId == null
+          || get(tenantPath).data.userId == ''
+          || data.tenantUserIds.hasAny([get(tenantPath).data.userId]));
+    }
+
+
+    function tenantUserIdsMatch(data) {
+      return data.tenantUserIds is list
+        && data.tenantUserIds.size() <= data.tenantIds.size()
+        && (data.tenantUserIds.size() < 1 || uidBelongsToTenantList(data, data.tenantUserIds[0]))
+        && (data.tenantUserIds.size() < 2 || uidBelongsToTenantList(data, data.tenantUserIds[1]))
+        && (data.tenantUserIds.size() < 3 || uidBelongsToTenantList(data, data.tenantUserIds[2]))
+        && (data.tenantUserIds.size() < 4 || uidBelongsToTenantList(data, data.tenantUserIds[3]))
+        && (data.tenantUserIds.size() < 5 || uidBelongsToTenantList(data, data.tenantUserIds[4]))
+        && (data.tenantIds.size() < 1 || tenantHasAccountIncluded(data, data.tenantIds[0]))
+        && (data.tenantIds.size() < 2 || tenantHasAccountIncluded(data, data.tenantIds[1]))
+        && (data.tenantIds.size() < 3 || tenantHasAccountIncluded(data, data.tenantIds[2]))
+        && (data.tenantIds.size() < 4 || tenantHasAccountIncluded(data, data.tenantIds[3]))
+        && (data.tenantIds.size() < 5 || tenantHasAccountIncluded(data, data.tenantIds[4]));
+    }
+    function hasLinkedRoomContractTenant(data) {
+      return data.tenantIds is list
+        && (
+          (data.tenantIds.size() >= 1 && isLinkedTenantRecord(data.tenantIds[0]))
+          || (data.tenantIds.size() >= 2 && isLinkedTenantRecord(data.tenantIds[1]))
+          || (data.tenantIds.size() >= 3 && isLinkedTenantRecord(data.tenantIds[2]))
+          || (data.tenantIds.size() >= 4 && isLinkedTenantRecord(data.tenantIds[3]))
+          || (data.tenantIds.size() >= 5 && isLinkedTenantRecord(data.tenantIds[4]))
+        );
+    }
+
+    // =====================================================
+    // 5. USERS
+    // =====================================================
+
+    match /users/{userId} {
+
+      allow get: if isSignedIn()
+        && (
+          request.auth.uid == userId
+          || isAdmin()
+          || (
+            isCurrentUserOwner()
+            && (resource == null || resource.data.role == 'tenant')
+          )
+        );
+
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'status',
+          'avatarUrl',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'uid',
+          'fullName',
+          'email',
+          'phone',
+          'role',
+          'status',
+          'avatarUrl',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role in ['owner', 'tenant']
+        && request.resource.data.status == 'active'
+        && request.resource.data.ownerId == null
+
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 100
+
+        && request.resource.data.email is string
+
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() <= 20
+
+        && (
+          request.resource.data.avatarUrl == null
+          || request.resource.data.avatarUrl is string
+        )
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && (
+          (
+            request.auth.uid == userId
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'fullName',
+                'phone',
+                'avatarUrl',
+                'updatedAt'
+              ])
+            && request.resource.data.fullName is string
+            && request.resource.data.fullName.size() > 0
+            && request.resource.data.fullName.size() <= 100
+            && request.resource.data.phone is string
+            && request.resource.data.phone.size() <= 20
+            && (
+              request.resource.data.avatarUrl == null
+              || request.resource.data.avatarUrl is string
+            )
+            && request.resource.data.updatedAt == request.time
+          )
+          ||
+          (
+            isAdmin()
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status in ['active', 'inactive', 'pending']
+            && request.resource.data.updatedAt == request.time
+          )
+        );
+
+      allow delete: if isDeletingOwnAccount(userId);
+    }
+
+    // =====================================================
+    // 6. PROPERTIES
+    // =====================================================
+
+    match /properties/{propertyId} {
+
+      function isPropertyOwner() {
+        return isOwner(resource.data.ownerId);
+      }
+
+      // Cho phép người dùng đã đăng nhập đọc theo đúng propertyId
+      // (allow list vẫn chỉ dành cho chủ trọ và admin).
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow list: if isPropertyOwner();
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'name',
+          'address',
+          'totalRooms',
+          'occupiedRooms',
+          'referenceRent',
+          'bankName',
+          'bankAccountName',
+          'bankAccountNumber',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'address',
+          'totalRooms',
+          'occupiedRooms',
+          'referenceRent',
+          'bankName',
+          'bankAccountName',
+          'bankAccountNumber',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.ownerId == request.auth.uid
+
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+
+        && request.resource.data.address is string
+        && request.resource.data.address.size() > 0
+        && request.resource.data.address.size() <= 250
+
+        && request.resource.data.totalRooms is int
+        && request.resource.data.totalRooms > 0
+
+        && request.resource.data.occupiedRooms == 0
+
+        && request.resource.data.referenceRent is int
+        && request.resource.data.referenceRent >= 0
+        && request.resource.data.bankName is string
+        && request.resource.data.bankName.size() <= 100
+        && request.resource.data.bankAccountName is string
+        && request.resource.data.bankAccountName.size() <= 100
+        && request.resource.data.bankAccountNumber is string
+        && request.resource.data.bankAccountNumber.size() <= 20
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isPropertyOwner()
+
+        && request.resource.data.ownerId == resource.data.ownerId
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'name',
+            'address',
+            'totalRooms',
+            'occupiedRooms',
+            'referenceRent',
+            'bankName',
+            'bankAccountName',
+            'bankAccountNumber',
+            'updatedAt'
+          ])
+
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+
+        && request.resource.data.address is string
+        && request.resource.data.address.size() > 0
+        && request.resource.data.address.size() <= 250
+
+        && request.resource.data.totalRooms is int
+        && request.resource.data.totalRooms >= resource.data.occupiedRooms
+
+        && request.resource.data.occupiedRooms is int
+        && request.resource.data.occupiedRooms >= 0
+        && request.resource.data.occupiedRooms <= request.resource.data.totalRooms
+
+        && request.resource.data.referenceRent is int
+        && request.resource.data.referenceRent >= 0
+        && request.resource.data.bankName is string
+        && request.resource.data.bankName.size() <= 100
+        && request.resource.data.bankAccountName is string
+        && request.resource.data.bankAccountName.size() <= 100
+        && request.resource.data.bankAccountNumber is string
+        && request.resource.data.bankAccountNumber.size() <= 20
+
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isPropertyOwner()
+        && resource.data.occupiedRooms == 0
+        && resource.data.totalRooms == 0;
+    }
+
+        // =====================================================
+    // 7. ROOMS
+    // =====================================================
+
+    match /rooms/{roomId} {
+
+      function isRoomOwner() {
+        return isOwner(resource.data.ownerId)
+          && ownsProperty(resource.data.propertyId);
+      }
+
+      function isManualMaintenanceToggle() {
+        return !('activeContractId' in resource.data)
+          && !('activeContractId' in request.resource.data)
+          && resource.data.status in ['available', 'maintenance']
+          && request.resource.data.status in ['available', 'maintenance'];
+      }
+
+      function isContractActivation() {
+        return request.resource.data.status == 'occupied'
+          && request.resource.data.activeContractId is string
+          && getAfter(
+            /databases/$(database)/documents/contracts/$(request.resource.data.activeContractId)
+          ).data.roomId == roomId
+          && getAfter(
+            /databases/$(database)/documents/contracts/$(request.resource.data.activeContractId)
+          ).data.ownerId == request.auth.uid
+          && getAfter(
+            /databases/$(database)/documents/contracts/$(request.resource.data.activeContractId)
+          ).data.status == 'active';
+      }
+
+      function isContractTermination() {
+        return resource.data.activeContractId is string
+          && getAfter(
+            /databases/$(database)/documents/contracts/$(resource.data.activeContractId)
+          ).data.status == 'terminated'
+          && !('activeContractId' in request.resource.data)
+          && (
+            request.resource.data.status == 'available'
+            || request.resource.data.status == 'maintenance'
+          );
+      }
+
+      function isLinkedRoomContract(contractId) {
+        let contractPath =
+          /databases/$(database)/documents/contracts/$(contractId);
+
+        return contractId is string
+          && contractId.size() > 0
+          && exists(contractPath)
+          && hasLinkedRoomContractTenant(get(contractPath).data);
+      }
+
+      function isLinkedRoomTenant() {
+        return isSignedIn()
+          && 'activeContractId' in resource.data
+          && isLinkedRoomContract(resource.data.activeContractId);
+      }
+
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && (
+            isRoomOwner()
+            || isLinkedRoomTenant()
+            || (isSignedIn() && resource.data.status == 'available' && resource.data.isPublic == true)
+          )
+        );
+
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'propertyId',
+          'roomCode',
+          'name',
+          'floor',
+          'area',
+          'rentPrice',
+          'status',
+          'description',
+          'imageUrls',
+          'amenities',
+          'isPublic',
+          'propertyName',
+          'propertyAddress',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'propertyId',
+          'roomCode',
+          'name',
+          'floor',
+          'area',
+          'rentPrice',
+          'status',
+          'description',
+          'imageUrls',
+          'amenities',
+          'isPublic',
+          'propertyName',
+          'propertyAddress',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.ownerId == request.auth.uid
+        && ownsProperty(request.resource.data.propertyId)
+
+        && request.resource.data.roomCode is string
+        && request.resource.data.roomCode.size() > 0
+        && request.resource.data.roomCode.size() <= 30
+
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+
+        && request.resource.data.floor is int
+        && request.resource.data.floor >= 1
+
+        && request.resource.data.area is number
+        && request.resource.data.area > 0
+
+        && request.resource.data.rentPrice is int
+        && request.resource.data.rentPrice >= 0
+
+        && request.resource.data.status == 'available'
+        && request.resource.data.isPublic is bool
+        && request.resource.data.propertyName is string
+        && request.resource.data.propertyName.size() <= 100
+        && request.resource.data.propertyAddress is string
+        && request.resource.data.propertyAddress.size() <= 250
+        && request.resource.data.description is string
+        && request.resource.data.imageUrls is list
+        && request.resource.data.imageUrls.size() <= 10
+        && request.resource.data.amenities is list
+        && request.resource.data.amenities.size() <= 20
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isRoomOwner()
+
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.propertyId == resource.data.propertyId
+        && request.resource.data.createdAt == resource.data.createdAt
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'roomCode',
+            'name',
+            'floor',
+            'area',
+            'rentPrice',
+            'description',
+            'imageUrls',
+            'amenities',
+            'isPublic',
+            'propertyName',
+            'propertyAddress',
+            'updatedAt',
+            'status',
+            'activeContractId'
+          ])
+
+        && request.resource.data.roomCode is string
+        && request.resource.data.roomCode.size() > 0
+        && request.resource.data.roomCode.size() <= 30
+
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+
+        && request.resource.data.floor is int
+        && request.resource.data.floor >= 1
+
+        && request.resource.data.area is number
+        && request.resource.data.area > 0
+
+        && request.resource.data.rentPrice is int
+        && request.resource.data.rentPrice >= 0
+
+        && request.resource.data.description is string
+        && request.resource.data.imageUrls is list
+        && request.resource.data.imageUrls.size() <= 10
+        && request.resource.data.amenities is list
+        && request.resource.data.amenities.size() <= 20
+        && request.resource.data.updatedAt == request.time
+
+        && (
+          (
+            request.resource.data.status == resource.data.status
+            && (
+              (
+                !('activeContractId' in request.resource.data)
+                && !('activeContractId' in resource.data)
+              )
+              || request.resource.data.activeContractId == resource.data.activeContractId
+            )
+          )
+          || isManualMaintenanceToggle()
+          || isContractActivation()
+          || isContractTermination()
+        );
+
+      allow delete: if isRoomOwner()
+        && resource.data.status == 'available'
+        && !('activeContractId' in resource.data);
+    }
+    // =====================================================
+    // 8. TENANTS
+    // =====================================================
+
+    match /tenants/{tenantId} {
+
+      function isTenantOwner() {
+        return isOwner(resource.data.ownerId);
+      }
+
+      function ownsTenantProperty(propertyId) {
+        return ownsProperty(propertyId);
+      }
+
+      function isValidTenantRoom(propertyId, roomId) {
+        return roomId == null
+          || (
+            isValidRoom(roomId, propertyId)
+            && get(
+              /databases/$(database)/documents/rooms/$(roomId)
+            ).data.status != 'maintenance'
+          );
+      }
+
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && (
+            isTenantOwner()
+            || (isSignedIn() && resource.data.userId == request.auth.uid)
+          )
+        );
+
+      allow list: if isAdmin();
+      allow list: if isTenantOwner();
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'propertyId',
+          'roomId',
+          'userId',
+          'fullName',
+          'phone',
+          'email',
+          'identityNumber',
+          'address',
+          'emergencyContact',
+          'emergencyPhone',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'propertyId',
+          'roomId',
+          'userId',
+          'fullName',
+          'phone',
+          'email',
+          'identityNumber',
+          'address',
+          'emergencyContact',
+          'emergencyPhone',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.ownerId == request.auth.uid
+
+        && request.resource.data.propertyId is string
+        && request.resource.data.propertyId.size() > 0
+
+        && (
+          request.resource.data.roomId == null
+          || request.resource.data.roomId is string
+        )
+
+        && request.resource.data.userId == null
+
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 100
+
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() > 0
+        && request.resource.data.phone.size() <= 20
+
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 100
+
+        && request.resource.data.identityNumber is string
+        && request.resource.data.identityNumber.size() <= 30
+
+        && request.resource.data.address is string
+        && request.resource.data.address.size() <= 250
+
+        && request.resource.data.emergencyContact is string
+        && request.resource.data.emergencyContact.size() <= 100
+
+        && request.resource.data.emergencyPhone is string
+        && request.resource.data.emergencyPhone.size() <= 20
+
+        && request.resource.data.status == 'active'
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+
+        && ownsTenantProperty(request.resource.data.propertyId)
+
+        && isValidTenantRoom(
+          request.resource.data.propertyId,
+          request.resource.data.roomId
+        );
+
+      allow update: if isTenantOwner()
+
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'propertyId',
+            'roomId',
+            'fullName',
+            'phone',
+            'email',
+            'identityNumber',
+            'address',
+            'emergencyContact',
+            'emergencyPhone',
+            'status',
+            'userId',
+            'updatedAt'
+          ])
+
+        && request.resource.data.propertyId is string
+        && request.resource.data.propertyId.size() > 0
+
+        && (
+          request.resource.data.roomId == null
+          || request.resource.data.roomId is string
+        )
+
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 100
+
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() > 0
+        && request.resource.data.phone.size() <= 20
+
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 100
+
+        && request.resource.data.identityNumber is string
+        && request.resource.data.identityNumber.size() <= 30
+
+        && request.resource.data.address is string
+        && request.resource.data.address.size() <= 250
+
+        && request.resource.data.emergencyContact is string
+        && request.resource.data.emergencyContact.size() <= 100
+
+        && request.resource.data.emergencyPhone is string
+        && request.resource.data.emergencyPhone.size() <= 20
+
+        && request.resource.data.status in ['active', 'inactive']
+        && (
+          (
+            request.resource.data.userId == resource.data.userId
+            && (
+              resource.data.userId == null
+              || request.resource.data.email == resource.data.email
+              || get(/databases/$(database)/documents/users/$(resource.data.userId)).data.email == request.resource.data.email
+            )
+          )
+          || (
+            resource.data.userId == null
+            && request.resource.data.userId is string
+            && isValidTenantUser(request.resource.data.userId)
+            && request.resource.data.email is string
+            && request.resource.data.email.size() > 0
+            && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.email == request.resource.data.email
+          )
+        )
+
+        && request.resource.data.updatedAt == request.time
+
+        && ownsTenantProperty(request.resource.data.propertyId)
+
+        && isValidTenantRoom(
+          request.resource.data.propertyId,
+          request.resource.data.roomId
+        );
+
+      allow delete: if false;
+    }
+
+    // =====================================================
+    // 9. CONTRACTS
+    // =====================================================
+
+    match /contracts/{contractId} {
+
+      function isContractOwner() {
+        return isOwner(resource.data.ownerId);
+      }
+
+      function hasLinkedTenant(data) {
+        return isSignedIn()
+          && data.tenantUserIds is list
+          && request.auth.uid in data.tenantUserIds;
+      }
+
+      function validContractData(data) {
+        return data.ownerId == request.auth.uid
+
+          && data.propertyId is string
+          && data.roomId is string
+
+          && data.contractCode is string
+          && data.contractCode.size() > 0
+          && data.contractCode.size() <= 50
+
+          && data.propertyName is string
+          && data.roomName is string
+
+          && data.tenantNames is list
+          && data.tenantIds is list
+          && data.tenantUserIds is list
+
+          && data.startDate is timestamp
+          && data.endDate is timestamp
+          && data.endDate > data.startDate
+
+          && data.monthlyRent is int
+          && data.monthlyRent >= 0
+
+          && data.deposit is int
+          && data.deposit >= 0
+
+          && data.paymentDay is int
+          && data.paymentDay >= 1
+          && data.paymentDay <= 28
+
+          && data.note is string
+
+          && data.status in [
+            'active',
+            'expiring',
+            'expired',
+            'terminated'
+          ];
+      }
+
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && (isContractOwner() || hasLinkedTenant(resource.data))
+        );
+
+      allow list: if isAdmin();
+      allow list: if isContractOwner();
+      allow list: if isSignedIn() && request.auth.uid in resource.data.tenantUserIds;
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'propertyId',
+          'roomId',
+          'contractCode',
+          'propertyName',
+          'roomName',
+          'tenantIds',
+          'tenantUserIds',
+          'tenantNames',
+          'startDate',
+          'endDate',
+          'monthlyRent',
+          'deposit',
+          'paymentDay',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'propertyId',
+          'roomId',
+          'contractCode',
+          'propertyName',
+          'roomName',
+          'tenantIds',
+          'tenantUserIds',
+          'tenantNames',
+          'startDate',
+          'endDate',
+          'monthlyRent',
+          'deposit',
+          'paymentDay',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && validContractData(request.resource.data)
+
+        && request.resource.data.status == 'active'
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+
+        && ownsProperty(request.resource.data.propertyId)
+
+        && isValidRoom(
+          request.resource.data.roomId,
+          request.resource.data.propertyId
+        )
+
+        && getAfter(
+          /databases/$(database)/documents/rooms/$(request.resource.data.roomId)
+        ).data.status == 'occupied'
+
+        && getAfter(
+          /databases/$(database)/documents/rooms/$(request.resource.data.roomId)
+        ).data.activeContractId == contractId
+
+        && hasValidTenants(request.resource.data)
+        && tenantUserIdsMatch(request.resource.data);
+
+      allow update: if isContractOwner()
+
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.propertyId == resource.data.propertyId
+        && request.resource.data.roomId == resource.data.roomId
+        && request.resource.data.contractCode == resource.data.contractCode
+        && request.resource.data.tenantIds == resource.data.tenantIds
+        && request.resource.data.tenantUserIds == resource.data.tenantUserIds
+        && request.resource.data.createdAt == resource.data.createdAt
+
+        && (
+          (
+            resource.data.status in ['active', 'expiring', 'expired']
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'startDate',
+                'endDate',
+                'monthlyRent',
+                'deposit',
+                'paymentDay',
+                'note',
+                'updatedAt'
+              ])
+            && request.resource.data.startDate is timestamp
+            && request.resource.data.endDate is timestamp
+            && request.resource.data.endDate > request.resource.data.startDate
+            && request.resource.data.monthlyRent is int
+            && request.resource.data.monthlyRent >= 0
+            && request.resource.data.deposit is int
+            && request.resource.data.deposit >= 0
+            && request.resource.data.paymentDay is int
+            && request.resource.data.paymentDay >= 1
+            && request.resource.data.paymentDay <= 28
+            && request.resource.data.note is string
+            && request.resource.data.updatedAt == request.time
+          )
+          || (
+            resource.data.status in ['active', 'expiring', 'expired']
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'status',
+                'updatedAt'
+              ])
+            && request.resource.data.status == 'terminated'
+            && request.resource.data.updatedAt == request.time
+            && !(
+              'activeContractId'
+              in getAfter(
+                /databases/$(database)/documents/rooms/$(resource.data.roomId)
+              ).data
+            )
+            && getAfter(
+              /databases/$(database)/documents/rooms/$(resource.data.roomId)
+            ).data.status in ['available', 'maintenance']
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =====================================================
+    // 10. INVOICES
+    // =====================================================
+
+    match /invoices/{invoiceId} {
+
+      function isInvoiceOwner() {
+        return isSignedIn()
+          && resource.data.ownerId == request.auth.uid;
+      }
+
+      function hasLinkedTenant(data) {
+        return isSignedIn()
+          && data.tenantUserIds is list
+          && request.auth.uid in data.tenantUserIds;
+      }
+
+      function invoiceContractExists(data) {
+        return exists(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        )
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.ownerId == request.auth.uid
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.propertyId == data.propertyId
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.roomId == data.roomId
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.status in ['active', 'expiring', 'expired']
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.tenantIds == data.tenantIds
+        && get(
+          /databases/$(database)/documents/contracts/$(data.contractId)
+        ).data.tenantUserIds == data.tenantUserIds;
+      }
+
+      function validInvoiceAmounts(data) {
+        return data.rentAmount is number
+          && data.rentAmount >= 0
+
+          && data.electricityAmount is number
+          && data.electricityAmount >= 0
+
+          && data.waterAmount is number
+          && data.waterAmount >= 0
+
+          && data.serviceAmount is number
+          && data.serviceAmount >= 0
+
+          && data.otherAmount is number
+          && data.otherAmount >= 0
+
+          && data.totalAmount is number
+          && data.totalAmount >= 0
+
+          && data.totalAmount ==
+            data.rentAmount
+            + data.electricityAmount
+            + data.waterAmount
+            + data.serviceAmount
+            + data.otherAmount;
+      }
+
+      function validInvoiceData(data) {
+        return data.ownerId == request.auth.uid
+
+          && data.contractId is string
+          && data.contractId.size() > 0
+
+          && data.propertyId is string
+          && data.roomId is string
+
+          && data.tenantIds is list
+          && data.tenantUserIds is list
+          && data.tenantNames is list
+
+          && data.invoiceCode is string
+          && data.invoiceCode.size() > 0
+          && data.invoiceCode.size() <= 100
+
+          && data.propertyName is string
+          && data.roomName is string
+
+          && data.billingMonth is int
+          && data.billingMonth >= 1
+          && data.billingMonth <= 12
+
+          && data.billingYear is int
+          && data.billingYear >= 2020
+          && data.billingYear <= 2100
+
+          && data.dueDate is timestamp
+
+          && data.electricityPrevious is number
+          && data.electricityPrevious >= 0
+
+          && data.electricityCurrent is number
+          && data.electricityCurrent >= data.electricityPrevious
+
+          && data.electricityUnitPrice is number
+          && data.electricityUnitPrice >= 0
+
+          && data.waterPrevious is number
+          && data.waterPrevious >= 0
+
+          && data.waterCurrent is number
+          && data.waterCurrent >= data.waterPrevious
+
+          && data.waterUnitPrice is number
+          && data.waterUnitPrice >= 0
+
+          && data.serviceItems is list
+          && data.serviceItems.size() <= 30
+
+          && data.otherDescription is string
+          && data.note is string
+
+          && validInvoiceAmounts(data);
+      }
+
+      // Kiểm tra giao dịch xác nhận cùng Transaction.
+      function validPaymentConfirmation() {
+        let paymentId = request.resource.data.lastPaymentId;
+        let paymentPath =
+          /databases/$(database)/documents/payments/$(paymentId);
+
+        return paymentId is string
+          && paymentId.size() > 0
+          && existsAfter(paymentPath)
+
+          && getAfter(paymentPath).data.ownerId == request.auth.uid
+          && getAfter(paymentPath).data.invoiceId == invoiceId
+          && getAfter(paymentPath).data.status == 'confirmed'
+
+          && get(paymentPath).data.status == 'pending'
+
+          && getAfter(paymentPath).data.amount is int
+          && getAfter(paymentPath).data.amount > 0
+
+          && request.resource.data.paidAmount ==
+            resource.data.paidAmount
+            + getAfter(paymentPath).data.amount
+
+          && request.resource.data.paidAmount <=
+            resource.data.totalAmount
+
+          && request.resource.data.status ==
+            (
+              request.resource.data.paidAmount ==
+                resource.data.totalAmount
+                ? 'paid'
+                : 'partial'
+            )
+
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      // Đọc hóa đơn.
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && (isInvoiceOwner() || hasLinkedTenant(resource.data))
+        );
+
+      allow list: if isAdmin();
+      allow list: if isInvoiceOwner();
+      allow list: if isSignedIn() && request.auth.uid in resource.data.tenantUserIds;
+
+      // Tạo hóa đơn.
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'contractId',
+          'propertyId',
+          'roomId',
+          'tenantIds',
+          'tenantUserIds',
+          'invoiceCode',
+          'propertyName',
+          'roomName',
+          'tenantNames',
+          'billingMonth',
+          'billingYear',
+          'dueDate',
+          'rentAmount',
+          'electricityPrevious',
+          'electricityCurrent',
+          'electricityUnitPrice',
+          'electricityAmount',
+          'waterPrevious',
+          'waterCurrent',
+          'waterUnitPrice',
+          'waterAmount',
+          'serviceItems',
+          'serviceAmount',
+          'otherDescription',
+          'otherAmount',
+          'totalAmount',
+          'paidAmount',
+          'status',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'contractId',
+          'propertyId',
+          'roomId',
+          'tenantIds',
+          'tenantUserIds',
+          'invoiceCode',
+          'propertyName',
+          'roomName',
+          'tenantNames',
+          'billingMonth',
+          'billingYear',
+          'dueDate',
+          'rentAmount',
+          'electricityPrevious',
+          'electricityCurrent',
+          'electricityUnitPrice',
+          'electricityAmount',
+          'waterPrevious',
+          'waterCurrent',
+          'waterUnitPrice',
+          'waterAmount',
+          'serviceItems',
+          'serviceAmount',
+          'otherDescription',
+          'otherAmount',
+          'totalAmount',
+          'paidAmount',
+          'status',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+
+        && validInvoiceData(request.resource.data)
+        && invoiceContractExists(request.resource.data)
+
+        && request.resource.data.paidAmount == 0
+        && request.resource.data.status == 'unpaid'
+
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Cập nhật hóa đơn.
+      allow update: if isInvoiceOwner()
+
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.contractId == resource.data.contractId
+        && request.resource.data.propertyId == resource.data.propertyId
+        && request.resource.data.roomId == resource.data.roomId
+        && request.resource.data.tenantIds == resource.data.tenantIds
+        && request.resource.data.tenantUserIds == resource.data.tenantUserIds
+        && request.resource.data.invoiceCode == resource.data.invoiceCode
+        && request.resource.data.billingMonth == resource.data.billingMonth
+        && request.resource.data.billingYear == resource.data.billingYear
+        && request.resource.data.createdAt == resource.data.createdAt
+
+        && (
+
+          // Trường hợp 1: Chỉnh sửa hóa đơn chưa thanh toán.
+          (
+            request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'dueDate',
+                'rentAmount',
+                'electricityPrevious',
+                'electricityCurrent',
+                'electricityUnitPrice',
+                'electricityAmount',
+                'waterPrevious',
+                'waterCurrent',
+                'waterUnitPrice',
+                'waterAmount',
+                'serviceItems',
+                'serviceAmount',
+                'otherDescription',
+                'otherAmount',
+                'totalAmount',
+                'note',
+                'status',
+                'updatedAt'
+              ])
+
+            && resource.data.paidAmount == 0
+            && request.resource.data.paidAmount == resource.data.paidAmount
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.status == 'unpaid'
+            && resource.data.status == 'unpaid'
+            && validInvoiceData(request.resource.data)
+          )
+
+          ||
+
+          // Trường hợp 2: Hủy hóa đơn chưa thanh toán.
+          (
+            resource.data.status == 'unpaid'
+            && resource.data.paidAmount == 0
+            && request.resource.data.status == 'cancelled'
+
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'status',
+                'updatedAt'
+              ])
+
+            && request.resource.data.paidAmount == resource.data.paidAmount
+            && request.resource.data.updatedAt == request.time
+          )
+
+          ||
+
+          // Trường hợp 3: Xác nhận thanh toán.
+          (
+            resource.data.status in ['unpaid', 'partial', 'overdue']
+
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'paidAmount',
+                'status',
+                'lastPaymentId',
+                'updatedAt'
+              ])
+
+            && validPaymentConfirmation()
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    
+    // =====================================================
+    // 11. PAYMENTS
+    // =====================================================
+
+    match /payments/{paymentId} {
+
+      function isPaymentOwner() {
+        return isSignedIn()
+          && resource.data.ownerId == request.auth.uid;
+      }
+
+      // Kiểm tra UID Firebase có liên kết với Tenant document
+      // nằm trong danh sách tenantIds hay không.
+      function hasLinkedTenant(data) {
+        return isSignedIn()
+          && data.tenantUserIds is list
+          && request.auth.uid in data.tenantUserIds;
+      }
+
+      function paymentInvoiceExists(data) {
+        let invoicePath =
+          /databases/$(database)/documents/invoices/$(data.invoiceId);
+
+        return exists(invoicePath)
+          && (
+            get(invoicePath).data.ownerId == request.auth.uid
+            || hasLinkedTenant(get(invoicePath).data)
+          )
+          && get(invoicePath).data.status != 'cancelled'
+          && get(invoicePath).data.contractId == data.contractId
+          && get(invoicePath).data.tenantIds == data.tenantIds
+          && get(invoicePath).data.tenantUserIds == data.tenantUserIds
+          && get(invoicePath).data.invoiceCode == data.invoiceCode
+          && get(invoicePath).data.propertyName == data.propertyName
+          && get(invoicePath).data.roomName == data.roomName
+          && get(invoicePath).data.tenantNames == data.tenantNames
+          && data.amount <= (
+            get(invoicePath).data.totalAmount
+            - get(invoicePath).data.paidAmount
+          );
+      }
+
+      function validPaymentCreate(data) {
+        return (
+            data.ownerId == request.auth.uid
+            || (
+              isSignedIn()
+              && hasLinkedTenant(data)
+            )
+          )
+          && data.createdBy == request.auth.uid
+
+          && data.invoiceId is string
+          && data.invoiceId.size() > 0
+
+          && data.contractId is string
+          && data.tenantIds is list
+          && data.tenantUserIds is list
+
+          && data.invoiceCode is string
+          && data.propertyName is string
+          && data.roomName is string
+          && data.tenantNames is list
+
+          && data.amount is int
+          && data.amount > 0
+
+          && data.method in ['cash', 'bank_transfer']
+          && data.status == 'pending'
+
+          && data.transactionCode is string
+          && data.transactionCode.size() <= 100
+
+          && data.note is string
+          && data.note.size() <= 500
+
+          && data.confirmedBy == null
+          && data.confirmedAt == null
+
+          && data.createdAt == request.time
+          && data.updatedAt == request.time
+
+          && paymentInvoiceExists(data);
+      }
+
+      function validPaymentConfirmation() {
+        let invoiceId = resource.data.invoiceId;
+        let invoicePath =
+          /databases/$(database)/documents/invoices/$(invoiceId);
+
+        return existsAfter(invoicePath)
+
+          && getAfter(invoicePath).data.ownerId == request.auth.uid
+          && getAfter(invoicePath).data.lastPaymentId == paymentId
+
+          && getAfter(invoicePath).data.paidAmount ==
+            get(invoicePath).data.paidAmount
+            + resource.data.amount
+
+          && getAfter(invoicePath).data.paidAmount <=
+            getAfter(invoicePath).data.totalAmount
+
+          && getAfter(invoicePath).data.status ==
+            (
+              getAfter(invoicePath).data.paidAmount ==
+                getAfter(invoicePath).data.totalAmount
+                ? 'paid'
+                : 'partial'
+            )
+
+          && getAfter(invoicePath).data.updatedAt == request.time;
+      }
+
+      // -----------------------------------------------------
+      // ĐỌC GIAO DỊCH
+      // -----------------------------------------------------
+
+      // Chủ trọ, Tenant có liên kết hợp lệ hoặc Admin.
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && (isPaymentOwner() || hasLinkedTenant(resource.data))
+        );
+
+      allow list: if isAdmin();
+      allow list: if isPaymentOwner();
+      allow list: if isSignedIn() && request.auth.uid in resource.data.tenantUserIds;
+
+      // -----------------------------------------------------
+      // TẠO GIAO DỊCH CHỜ XÁC NHẬN
+      // -----------------------------------------------------
+
+      allow create: if isSignedIn()
+
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'invoiceId',
+          'contractId',
+          'tenantIds',
+          'tenantUserIds',
+          'invoiceCode',
+          'propertyName',
+          'roomName',
+          'tenantNames',
+          'amount',
+          'method',
+          'status',
+          'transactionCode',
+          'note',
+          'createdBy',
+          'confirmedBy',
+          'createdAt',
+          'updatedAt',
+          'confirmedAt'
+        ])
+
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'invoiceId',
+          'contractId',
+          'tenantIds',
+          'tenantUserIds',
+          'invoiceCode',
+          'propertyName',
+          'roomName',
+          'tenantNames',
+          'amount',
+          'method',
+          'status',
+          'transactionCode',
+          'note',
+          'createdBy',
+          'confirmedBy',
+          'createdAt',
+          'updatedAt',
+          'confirmedAt'
+        ])
+
+        && validPaymentCreate(request.resource.data);
+
+      // -----------------------------------------------------
+      // CHỦ TRỌ XÁC NHẬN HOẶC TỪ CHỐI
+      // -----------------------------------------------------
+
+      allow update: if isPaymentOwner()
+
+        && resource.data.status == 'pending'
+
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.invoiceId == resource.data.invoiceId
+        && request.resource.data.contractId == resource.data.contractId
+        && request.resource.data.tenantIds == resource.data.tenantIds
+        && request.resource.data.tenantUserIds == resource.data.tenantUserIds
+        && request.resource.data.invoiceCode == resource.data.invoiceCode
+        && request.resource.data.propertyName == resource.data.propertyName
+        && request.resource.data.roomName == resource.data.roomName
+        && request.resource.data.tenantNames == resource.data.tenantNames
+        && request.resource.data.amount == resource.data.amount
+        && request.resource.data.method == resource.data.method
+        && request.resource.data.transactionCode == resource.data.transactionCode
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+
+        && (
+
+          // Xác nhận thanh toán.
+          (
+            request.resource.data.status == 'confirmed'
+
+            && request.resource.data.confirmedBy == request.auth.uid
+            && request.resource.data.confirmedAt == request.time
+            && request.resource.data.note == resource.data.note
+
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'status',
+                'confirmedBy',
+                'confirmedAt',
+                'updatedAt'
+              ])
+
+            && request.resource.data.updatedAt == request.time
+
+            && validPaymentConfirmation()
+          )
+
+          ||
+
+          // Từ chối thanh toán.
+          (
+            request.resource.data.status == 'rejected'
+
+            && request.resource.data.confirmedBy == null
+            && request.resource.data.confirmedAt == null
+
+            && request.resource.data.note is string
+            && request.resource.data.note.size() <= 1100
+
+            && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'status',
+                'note',
+                'updatedAt'
+              ])
+
+            && request.resource.data.updatedAt == request.time
+          )
+        );
+
+      // Không cho phép xóa giao dịch tùy tiện.
+      allow delete: if false;
+    }
+
+
+    // =====================================================
+    // 12. ROOM VIEWING REQUESTS
+    // =====================================================
+
+    match /roomViewingRequests/{requestId} {
+
+      function matchesAvailableRoom(data) {
+        let roomPath =
+          /databases/$(database)/documents/rooms/$(data.roomId);
+        let propertyPath =
+          /databases/$(database)/documents/properties/$(data.propertyId);
+
+        return data.roomId is string
+          && data.propertyId is string
+          && exists(roomPath)
+          && get(roomPath).data.status == 'available'
+          && get(roomPath).data.ownerId == data.ownerId
+          && get(roomPath).data.propertyId == data.propertyId
+          && get(roomPath).data.roomCode == data.roomCode
+          && get(roomPath).data.name == data.roomName
+          && get(roomPath).data.rentPrice == data.rentPrice
+          && get(roomPath).data.area == data.area
+          && get(roomPath).data.floor == data.floor
+          && exists(propertyPath)
+          && get(propertyPath).data.ownerId == data.ownerId
+          && get(propertyPath).data.name == data.propertyName;
+      }
+
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && isSignedIn()
+          && (
+            resource.data.ownerId == request.auth.uid
+            || resource.data.tenantUserId == request.auth.uid
+          )
+        );
+
+      allow list: if isAdmin();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.tenantUserId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidTenantUser(request.auth.uid)
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'tenantUserId',
+          'tenantName',
+          'tenantPhone',
+          'tenantEmail',
+          'propertyId',
+          'propertyName',
+          'roomId',
+          'roomCode',
+          'roomName',
+          'rentPrice',
+          'area',
+          'floor',
+          'tenantMessage',
+          'status',
+          'ownerResponse',
+          'createdAt',
+          'updatedAt',
+          'respondedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'tenantUserId',
+          'tenantName',
+          'tenantPhone',
+          'tenantEmail',
+          'propertyId',
+          'propertyName',
+          'roomId',
+          'roomCode',
+          'roomName',
+          'rentPrice',
+          'area',
+          'floor',
+          'tenantMessage',
+          'status',
+          'ownerResponse',
+          'createdAt',
+          'updatedAt',
+          'respondedAt'
+        ])
+        && request.resource.data.tenantUserId == request.auth.uid
+        && request.resource.data.tenantName
+          == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.fullName
+        && request.resource.data.tenantPhone
+          == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.phone
+        && request.resource.data.tenantEmail
+          == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
+        && request.resource.data.tenantName is string
+        && request.resource.data.tenantName.size() <= 100
+        && request.resource.data.tenantPhone is string
+        && request.resource.data.tenantPhone.size() <= 20
+        && request.resource.data.tenantEmail is string
+        && request.resource.data.tenantEmail.size() > 0
+        && request.resource.data.tenantEmail.size() <= 100
+        && request.resource.data.ownerId is string
+        && request.resource.data.propertyName is string
+        && request.resource.data.roomCode is string
+        && request.resource.data.roomName is string
+        && request.resource.data.rentPrice is int
+        && request.resource.data.area is number
+        && request.resource.data.floor is int
+        && request.resource.data.tenantMessage is string
+        && request.resource.data.tenantMessage.size() <= 500
+        && request.resource.data.status == 'pending'
+        && request.resource.data.ownerResponse == ''
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.respondedAt == null
+        && matchesAvailableRoom(request.resource.data);
+
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'status',
+            'ownerResponse',
+            'respondedAt',
+            'updatedAt'
+          ])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.ownerResponse is string
+        && request.resource.data.ownerResponse.size() <= 500
+        && request.resource.data.respondedAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || (isSignedIn() && resource.data.tenantUserId == request.auth.uid);
+    }
+
+    // =====================================================
+    // 13. PROPERTY SERVICES
+    // =====================================================
+
+    match /propertyServices/{serviceId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && isSignedIn()
+          && (
+            resource.data.ownerId == request.auth.uid
+            || exists(/databases/$(database)/documents/properties/$(resource.data.propertyId))
+          )
+        );
+
+      allow list: if isAdmin();
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow list: if isSignedIn() && exists(/databases/$(database)/documents/properties/$(resource.data.propertyId));
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && ownsProperty(request.resource.data.propertyId)
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.unitPrice is int
+        && request.resource.data.unitPrice >= 0
+        && request.resource.data.unit is string
+        && request.resource.data.unit.size() <= 30
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.propertyId == resource.data.propertyId
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly(['name', 'unitPrice', 'unit', 'isActive', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.unitPrice is int
+        && request.resource.data.unitPrice >= 0
+        && request.resource.data.unit is string
+        && request.resource.data.unit.size() <= 30
+        && request.resource.data.isActive is bool
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+    }
+
+    // =====================================================
+    // 14. CHAT OWNER - TENANT
+    // =====================================================
+
+    match /chats/{conversationId} {
+      function isChatParticipant() {
+        return isSignedIn()
+          && resource.data.participantIds is list
+          && resource.data.participantIds.hasAny([request.auth.uid]);
+      }
+
+      allow get: if isSignedIn()
+        && (
+          (
+            !exists(/databases/$(database)/documents/chats/$(conversationId))
+            && (
+              conversationId.matches('^' + request.auth.uid + '_.*$')
+              || conversationId.matches('^.*_' + request.auth.uid + '$')
+            )
+          )
+          || isChatParticipant()
+          || isAdmin()
+        );
+
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId is string
+        && request.resource.data.tenantUserId is string
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() == 2
+        && request.resource.data.ownerUnreadCount is int
+        && request.resource.data.ownerUnreadCount >= 0
+        && request.resource.data.tenantUnreadCount is int
+        && request.resource.data.tenantUnreadCount >= 0
+        && request.resource.data.propertyName is string
+        && request.resource.data.propertyName.size() <= 150
+        && request.resource.data.participantIds.hasAll([
+          request.resource.data.ownerId,
+          request.resource.data.tenantUserId
+        ])
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.ownerId))
+        && get(/databases/$(database)/documents/users/$(request.resource.data.ownerId)).data.role == 'owner'
+        && isValidTenantUser(request.resource.data.tenantUserId)
+        && (
+          request.auth.uid == request.resource.data.ownerId
+          || request.auth.uid == request.resource.data.tenantUserId
+        );
+
+      allow update: if isSignedIn()
+        && (
+          (
+            request.auth.uid == resource.data.ownerId
+            && (
+              (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly(['ownerUnreadCount'])
+                && request.resource.data.ownerUnreadCount == 0
+              )
+              || (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly(['ownerName'])
+                && request.resource.data.ownerName is string
+                && request.resource.data.ownerName.size() <= 100
+              )
+              || (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly([
+                    'tenantUnreadCount',
+                    'lastMessage',
+                    'updatedAt'
+                  ])
+                && request.resource.data.tenantUnreadCount
+                  == (resource.data.tenantUnreadCount is int
+                    ? resource.data.tenantUnreadCount
+                    : 0) + 1
+                && request.resource.data.lastMessage is string
+                && request.resource.data.updatedAt == request.time
+              )
+            )
+          )
+          || (
+            request.auth.uid == resource.data.tenantUserId
+            && (
+              (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly(['tenantUnreadCount'])
+                && request.resource.data.tenantUnreadCount == 0
+              )
+              || (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly(['tenantName', 'propertyName'])
+                && request.resource.data.tenantName is string
+                && request.resource.data.tenantName.size() <= 100
+                && request.resource.data.propertyName is string
+                && request.resource.data.propertyName.size() <= 150
+              )
+              || (
+                request.resource.data.diff(resource.data)
+                  .affectedKeys().hasOnly([
+                    'ownerUnreadCount',
+                    'tenantName',
+                    'propertyName',
+                    'lastMessage',
+                    'updatedAt'
+                  ])
+                && request.resource.data.ownerUnreadCount
+                  == (resource.data.ownerUnreadCount is int
+                    ? resource.data.ownerUnreadCount
+                    : 0) + 1
+                && request.resource.data.tenantName is string
+                && request.resource.data.lastMessage is string
+                && request.resource.data.updatedAt == request.time
+              )
+            )
+          )
+        );
+
+      match /messages/{messageId} {
+        allow list: if isSignedIn()
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.ownerId
+            || request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.tenantUserId
+            || isAdmin()
+          );
+
+        allow read: if isSignedIn()
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.ownerId
+            || request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.tenantUserId
+            || isAdmin()
+          );
+
+        allow create: if isSignedIn()
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.ownerId
+            || request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.tenantUserId
+          )
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.kind in ['text', 'viewing_request']
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+
+        allow update: if isSignedIn()
+          && request.auth.uid == get(/databases/$(database)/documents/chats/$(conversationId)).data.ownerId
+          && resource.data.kind == 'viewing_request'
+          && request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['requestStatus'])
+          && request.resource.data.requestStatus in ['approved', 'rejected'];
+
+        allow delete: if false;
+      }
+    }
+
+    // =====================================================
+    // 15. TENANT OWNER LINKS (yêu cầu liên kết tenant-chủ trọ)
+    // =====================================================
+
+    match /tenant_owner_links/{linkId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource == null)
+        || (
+          resource != null
+          && isSignedIn()
+          && (
+            request.auth.uid == resource.data.ownerId
+            || request.auth.uid == resource.data.tenantUserId
+          )
+        );
+
+      allow list: if isAdmin();
+      allow list: if isSignedIn() && request.auth.uid == resource.data.ownerId;
+      allow list: if isSignedIn() && request.auth.uid == resource.data.tenantUserId;
+
+      allow create: if isSignedIn()
+        && isCurrentUserOwner()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId is string
+        && request.resource.data.ownerId.size() > 0
+        && request.resource.data.tenantUserId is string
+        && request.resource.data.tenantUserId.size() > 0
+        && request.resource.data.tenantName is string
+        && request.resource.data.tenantName.size() > 0
+        && request.resource.data.tenantPhone is string
+        && request.resource.data.tenantPhone.size() <= 20
+        && request.resource.data.tenantEmail is string
+        && request.resource.data.tenantEmail.size() > 0
+        && request.resource.data.tenantEmail.size() <= 100
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.ownerId
+          || isAdmin()
+        )
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['pending', 'accepted', 'rejected']
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.ownerId
+          || request.auth.uid == resource.data.tenantUserId
+          || isAdmin()
+        );
+    }
+
+    // =====================================================
+    // 16. KHÓA COLLECTION CHƯA TRIỂN KHAI
+    // =====================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

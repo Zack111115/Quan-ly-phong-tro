@@ -1,0 +1,39 @@
+
+name: roomease
+description: "RoomEase - Smart Room Rental Management Application"
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Flutter localization
+  flutter_localizations:
+    sdk: flutter
+
+  # UI and icons
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+
+  # Internationalization
+  intl: ^0.20.3
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
+  file_picker: ^10.3.3
+  http: ^1.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  generate: true

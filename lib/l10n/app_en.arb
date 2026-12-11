@@ -1,0 +1,19 @@
+
+{
+  "@@locale": "en",
+  "appName": "RoomEase",
+  "welcome": "Welcome to RoomEase",
+  "dashboard": "Dashboard",
+  "properties": "Properties",
+  "rooms": "Rooms",
+  "tenants": "Tenants",
+  "contracts": "Contracts",
+  "invoices": "Invoices",
+  "payments": "Payments",
+  "settings": "Settings",
+  "logout": "Log out",
+  "totalRooms": "Total rooms",
+  "occupiedRooms": "Occupied rooms",
+  "availableRooms": "Available rooms",
+  "monthlyRevenue": "Monthly revenue"
+}

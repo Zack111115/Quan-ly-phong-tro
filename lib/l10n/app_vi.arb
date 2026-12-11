@@ -1,0 +1,19 @@
+
+{
+  "@@locale": "vi",
+  "appName": "RoomEase",
+  "welcome": "Chào mừng đến với RoomEase",
+  "dashboard": "Tổng quan",
+  "properties": "Nhà trọ",
+  "rooms": "Phòng",
+  "tenants": "Người thuê",
+  "contracts": "Hợp đồng",
+  "invoices": "Hóa đơn",
+  "payments": "Thanh toán",
+  "settings": "Cài đặt",
+  "logout": "Đăng xuất",
+  "totalRooms": "Tổng số phòng",
+  "occupiedRooms": "Phòng đang thuê",
+  "availableRooms": "Phòng còn trống",
+  "monthlyRevenue": "Doanh thu tháng này"
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "511127599497",
+    "project_id": "roomease-4628d",
+    "storage_bucket": "roomease-4628d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:511127599497:android:13fc81f39094cd5789c958",
+        "android_client_info": {
+          "package_name": "com.roomease.roomease"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCruo34ooN9kIXl3cPmiTGccP7csawUSpA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

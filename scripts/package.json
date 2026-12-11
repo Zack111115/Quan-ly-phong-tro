@@ -1,0 +1,9 @@
+{
+  "name": "roomease-firestore-migration",
+  "private": true,
+  "version": "1.0.0",
+  "description": "One-time trusted Firestore data migration for RoomEase",
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}
