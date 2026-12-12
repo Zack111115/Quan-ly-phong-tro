@@ -102,6 +102,27 @@ class PropertyRepository {
     return document.id;
   }
 
+  /// Kiểm tra tổng số phòng hợp lệ khi cập nhật nhà trọ.
+  static void validateTotalRooms({
+    required int totalRooms,
+    required int occupiedRooms,
+    required int existingRoomCount,
+  }) {
+    if (totalRooms <= 0) {
+      throw Exception('Tổng số phòng phải lớn hơn 0.');
+    }
+
+    if (totalRooms < occupiedRooms) {
+      throw Exception('Không thể ít hơn số phòng đang thuê.');
+    }
+
+    if (totalRooms < existingRoomCount) {
+      throw Exception(
+        'Tổng số phòng không thể ít hơn số phòng đã tạo ($existingRoomCount phòng).',
+      );
+    }
+  }
+
   // Cập nhật nhà trọ.
   Future<void> updateProperty({
     required PropertyModel property,
@@ -125,13 +146,17 @@ class PropertyRepository {
       throw Exception('Vui lòng nhập địa chỉ.');
     }
 
-    if (totalRooms <= 0) {
-      throw Exception('Tổng số phòng phải lớn hơn 0.');
-    }
+    final existingRoomsSnapshot = await _firestore
+        .collection('rooms')
+        .where('ownerId', isEqualTo: _ownerId)
+        .where('propertyId', isEqualTo: property.id)
+        .get();
 
-    if (totalRooms < property.occupiedRooms) {
-      throw Exception('Không thể ít hơn số phòng đang thuê.');
-    }
+    validateTotalRooms(
+      totalRooms: totalRooms,
+      occupiedRooms: property.occupiedRooms,
+      existingRoomCount: existingRoomsSnapshot.docs.length,
+    );
 
     if (referenceRent < 0) {
       throw Exception('Giá thuê không hợp lệ.');

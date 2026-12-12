@@ -556,6 +556,9 @@ service cloud.firestore {
 
         && request.resource.data.ownerId == request.auth.uid
         && ownsProperty(request.resource.data.propertyId)
+        && get(
+          /databases/$(database)/documents/properties/$(request.resource.data.propertyId)
+        ).data.totalRooms > 0
 
         && request.resource.data.roomCode is string
         && request.resource.data.roomCode.size() > 0

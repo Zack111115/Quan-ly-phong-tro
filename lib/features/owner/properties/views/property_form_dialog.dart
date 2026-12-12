@@ -16,12 +16,14 @@ typedef PropertyFormValues = ({
 /// Hộp thoại thêm hoặc chỉnh sửa nhà trọ, tự quản lý vòng đời các controller.
 class PropertyFormDialog extends StatefulWidget {
   final PropertyModel? property;
+  final int? createdRoomsCount;
   final Future<void> Function(PropertyFormValues values) onSubmit;
   final ValueChanged<Object> onError;
 
   const PropertyFormDialog({
     super.key,
     this.property,
+    this.createdRoomsCount,
     required this.onSubmit,
     required this.onError,
   });
@@ -177,6 +179,10 @@ class _PropertyFormDialogState extends State<PropertyFormDialog> {
                       }
                       if (property != null && number < property.occupiedRooms) {
                         return 'Không thể ít hơn số phòng đang thuê.';
+                      }
+                      if (widget.createdRoomsCount != null &&
+                          number < widget.createdRoomsCount!) {
+                        return 'Không thể ít hơn số phòng đã tạo (${widget.createdRoomsCount}).';
                       }
                       return null;
                     },

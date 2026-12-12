@@ -150,18 +150,43 @@ class RoomRepository {
   // 4. THÊM PHÒNG
   // =====================================================
 
+  /// Kiểm tra giới hạn số lượng phòng tối đa của nhà trọ.
+  static void validateRoomCapacity({
+    required int currentRoomCount,
+    required int totalRooms,
+  }) {
+    if (totalRooms <= 0) {
+      throw Exception('Tổng số phòng của nhà trọ phải lớn hơn 0.');
+    }
+
+    if (currentRoomCount >= totalRooms) {
+      throw Exception(
+        'Nhà trọ đã đạt giới hạn tối đa $totalRooms phòng. Vui lòng tăng tổng số phòng của nhà trọ trước khi thêm phòng mới.',
+      );
+    }
+  }
+
+  /// Kiểm tra nhà trọ còn chỗ trống để tạo thêm phòng mới hay không.
+  Future<void> validateCanAddRoom(String propertyId) async {
+    final ownerId = _ownerId;
+    final propertyData = await _loadProperty(propertyId);
+    final totalRooms = (propertyData['totalRooms'] as num?)?.toInt() ?? 0;
+
+    final existingRooms = await _rooms
+        .where('ownerId', isEqualTo: ownerId)
+        .where('propertyId', isEqualTo: propertyId)
+        .get();
+
+    validateRoomCapacity(
+      currentRoomCount: existingRooms.docs.length,
+      totalRooms: totalRooms,
+    );
+  }
+
   Future<String> addRoom(RoomModel room) async {
     final ownerId = _ownerId;
 
-    // Kiểm tra nhà trọ và lấy thông tin denormalized.
-    final propertyData = await _loadProperty(room.propertyId);
-
-    room = room.copyWith(
-      propertyName: (propertyData['name'] as String? ?? '').trim(),
-      propertyAddress: (propertyData['address'] as String? ?? '').trim(),
-    );
-
-    // Kiểm tra dữ liệu.
+    // Kiểm tra dữ liệu đầu vào trước khi truy vấn Firestore.
     final roomCode = room.roomCode.trim().toUpperCase();
 
     if (roomCode.isEmpty) {
@@ -184,25 +209,67 @@ class RoomRepository {
       throw Exception('Giá thuê không hợp lệ.');
     }
 
-    // Kiểm tra mã phòng trùng trong cùng nhà trọ.
-    final isDuplicate = await isRoomCodeExists(
-      propertyId: room.propertyId,
-      roomCode: roomCode,
-    );
-
-    if (isDuplicate) {
-      throw Exception('Mã phòng $roomCode đã tồn tại trong nhà trọ này.');
+    if (room.propertyId.trim().isEmpty) {
+      throw Exception('Vui lòng chọn nhà trọ.');
     }
 
-    // Tạo document bằng Firestore Auto ID.
-    final roomData = room.toCreateMap();
+    final propertyReference = _firestore
+        .collection('properties')
+        .doc(room.propertyId);
+    final roomReference = _rooms.doc();
 
-    roomData['ownerId'] = ownerId;
-    roomData['roomCode'] = roomCode;
+    await _firestore.runTransaction((transaction) async {
+      final propertySnapshot = await transaction.get(propertyReference);
 
-    final documentReference = await _rooms.add(roomData);
+      if (!propertySnapshot.exists) {
+        throw Exception('Nhà trọ không tồn tại.');
+      }
 
-    return documentReference.id;
+      final propertyData = propertySnapshot.data();
+
+      if (propertyData == null || propertyData['ownerId'] != ownerId) {
+        throw Exception('Bạn không có quyền quản lý nhà trọ này.');
+      }
+
+      final existingRoomsSnapshot = await _rooms
+          .where('ownerId', isEqualTo: ownerId)
+          .where('propertyId', isEqualTo: room.propertyId)
+          .get();
+
+      final totalRooms = (propertyData['totalRooms'] as num?)?.toInt() ?? 0;
+      validateRoomCapacity(
+        currentRoomCount: existingRoomsSnapshot.docs.length,
+        totalRooms: totalRooms,
+      );
+
+      final isDuplicate = existingRoomsSnapshot.docs.any((doc) {
+        final existingCode = (doc.data()['roomCode'] as String? ?? '')
+            .trim()
+            .toUpperCase();
+        return existingCode == roomCode;
+      });
+
+      if (isDuplicate) {
+        throw Exception('Mã phòng $roomCode đã tồn tại trong nhà trọ này.');
+      }
+
+      final preparedRoom = room.copyWith(
+        propertyName: (propertyData['name'] as String? ?? '').trim(),
+        propertyAddress: (propertyData['address'] as String? ?? '').trim(),
+      );
+
+      final roomData = preparedRoom.toCreateMap();
+      roomData['ownerId'] = ownerId;
+      roomData['roomCode'] = roomCode;
+
+      transaction.set(roomReference, roomData);
+      // Chạm nhẹ updatedAt để tuần tự hóa các thao tác thêm phòng đồng thời.
+      transaction.update(propertyReference, {
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+
+    return roomReference.id;
   }
 
   // =====================================================

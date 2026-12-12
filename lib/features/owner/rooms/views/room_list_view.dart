@@ -170,6 +170,7 @@ class _RoomListViewState extends State<RoomListView> {
 
               _buildStatistics(
                 total: rooms.length,
+                capacity: selectedProperty.totalRooms,
                 available: available,
                 occupied: occupied,
                 maintenance: maintenance,
@@ -177,7 +178,10 @@ class _RoomListViewState extends State<RoomListView> {
 
               const SizedBox(height: 20),
 
-              _buildSearchAndAdd(selectedProperty),
+              _buildSearchAndAdd(
+                selectedProperty,
+                createdRoomCount: rooms.length,
+              ),
 
               const SizedBox(height: 16),
 
@@ -251,6 +255,7 @@ class _RoomListViewState extends State<RoomListView> {
 
   Widget _buildStatistics({
     required int total,
+    required int capacity,
     required int available,
     required int occupied,
     required int maintenance,
@@ -274,29 +279,29 @@ class _RoomListViewState extends State<RoomListView> {
           childAspectRatio: 1.8,
           children: [
             _buildStatCard(
-              'Tổng số phòng',
-              total,
+              'Phòng đã tạo',
+              '$total / $capacity',
               Icons.meeting_room_outlined,
               Colors.blue,
             ),
 
             _buildStatCard(
               'Phòng trống',
-              available,
+              '$available',
               Icons.check_circle_outline,
               Colors.green,
             ),
 
             _buildStatCard(
               'Đang cho thuê',
-              occupied,
+              '$occupied',
               Icons.people_outline,
               Colors.orange,
             ),
 
             _buildStatCard(
               'Đang bảo trì',
-              maintenance,
+              '$maintenance',
               Icons.build_outlined,
               Colors.red,
             ),
@@ -306,7 +311,12 @@ class _RoomListViewState extends State<RoomListView> {
     );
   }
 
-  Widget _buildStatCard(String title, int value, IconData icon, Color color) {
+  Widget _buildStatCard(
+    String title,
+    String value,
+    IconData icon,
+    Color color,
+  ) {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -325,7 +335,7 @@ class _RoomListViewState extends State<RoomListView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$value',
+                    value,
                     style: const TextStyle(
                       fontSize: 21,
                       fontWeight: FontWeight.bold,
@@ -342,7 +352,14 @@ class _RoomListViewState extends State<RoomListView> {
     );
   }
 
-  Widget _buildSearchAndAdd(PropertyModel property) {
+  Widget _buildSearchAndAdd(
+    PropertyModel property, {
+    required int createdRoomCount,
+  }) {
+    final totalCapacity = property.totalRooms;
+    final isAtLimit = createdRoomCount >= totalCapacity;
+    final remaining = totalCapacity - createdRoomCount;
+
     return Column(
       children: [
         TextField(
@@ -362,14 +379,64 @@ class _RoomListViewState extends State<RoomListView> {
 
         const SizedBox(height: 12),
 
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: (isAtLimit ? Colors.orange : Colors.blue).withValues(
+              alpha: 0.08,
+            ),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: (isAtLimit ? Colors.orange : Colors.blue).withValues(
+                alpha: 0.35,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isAtLimit ? Icons.warning_amber_rounded : Icons.info_outline,
+                size: 18,
+                color: isAtLimit ? Colors.orange.shade800 : Colors.blue.shade700,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isAtLimit
+                      ? 'Đã tạo đủ $createdRoomCount/$totalCapacity phòng theo quy mô nhà trọ. Hãy tăng tổng số phòng của nhà trọ nếu cần thêm.'
+                      : 'Đã tạo $createdRoomCount/$totalCapacity phòng (còn có thể thêm $remaining phòng).',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isAtLimit
+                        ? Colors.orange.shade900
+                        : Colors.blue.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
-            onPressed: () {
-              _showRoomDialog(property: property);
-            },
-            icon: const Icon(Icons.add),
-            label: const Text('Thêm phòng mới'),
+            onPressed: isAtLimit
+                ? null
+                : () {
+                    _showRoomDialog(
+                      property: property,
+                      createdRoomCount: createdRoomCount,
+                    );
+                  },
+            icon: Icon(isAtLimit ? Icons.block : Icons.add),
+            label: Text(
+              isAtLimit
+                  ? 'Đã đạt giới hạn ($createdRoomCount/$totalCapacity phòng)'
+                  : 'Thêm phòng mới',
+            ),
           ),
         ),
       ],
@@ -579,11 +646,28 @@ class _RoomListViewState extends State<RoomListView> {
   Future<void> _showRoomDialog({
     PropertyModel? property,
     RoomModel? existingRoom,
+    int? createdRoomCount,
   }) async {
     final isEditing = existingRoom != null;
     final propertyId = existingRoom?.propertyId ?? property?.id;
 
     if (propertyId == null || !mounted) return;
+
+    if (!isEditing &&
+        property != null &&
+        createdRoomCount != null &&
+        createdRoomCount >= property.totalRooms) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Nhà trọ đã đạt giới hạn tối đa ${property.totalRooms} phòng.',
+            ),
+          ),
+        );
+      return;
+    }
 
     final messenger = ScaffoldMessenger.of(context);
 
@@ -1049,6 +1133,10 @@ class _RoomFormDialogState extends State<_RoomFormDialog> {
       }
 
       final existingRoom = widget.existingRoom;
+
+      if (!_isEditing) {
+        await widget.roomViewModel.validateCanAddRoom(widget.propertyId);
+      }
 
       final imageUrls = <String>[..._existingImageUrls];
       if (imageUrls.length + _pickedPhotos.length > 10) {

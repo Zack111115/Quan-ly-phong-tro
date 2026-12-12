@@ -28,6 +28,7 @@ class _PropertyDetailViewState extends State<PropertyDetailView> {
   late final Stream<List<RoomModel>> _roomsStream;
 
   late PropertyModel _property;
+  int? _createdRoomsCount;
 
   @override
   void initState() {
@@ -69,6 +70,7 @@ class _PropertyDetailViewState extends State<PropertyDetailView> {
       barrierDismissible: false,
       builder: (_) => PropertyFormDialog(
         property: _property,
+        createdRoomsCount: _createdRoomsCount,
         onError: (error) => _showMessage(_readableError(error)),
         onSubmit: (values) => _propertyViewModel.updateProperty(
           property: _property,
@@ -171,6 +173,7 @@ class _PropertyDetailViewState extends State<PropertyDetailView> {
           }
 
           final rooms = snapshot.data ?? [];
+          _createdRoomsCount = rooms.length;
 
           final total = rooms.length;
 
@@ -255,7 +258,7 @@ class _PropertyDetailViewState extends State<PropertyDetailView> {
                 children: [
                   _StatCard(
                     title: 'Tổng số phòng',
-                    value: '$total',
+                    value: '$total / ${_property.totalRooms}',
                     icon: Icons.meeting_room_outlined,
                     color: Colors.blue,
                   ),

@@ -18,6 +18,10 @@ class RoomViewModel extends ChangeNotifier {
     return _repository.watchRooms(propertyId);
   }
 
+  Future<void> validateCanAddRoom(String propertyId) async {
+    await _repository.validateCanAddRoom(propertyId);
+  }
+
   Future<void> addRoom(RoomModel room) async {
     await _execute(() async {
       await _repository.addRoom(room);
